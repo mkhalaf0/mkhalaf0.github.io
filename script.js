@@ -1,5 +1,4 @@
 const root = document.documentElement;
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const darkPreference = matchMedia('(prefers-color-scheme: dark)');
 const themeButton = document.getElementById('themeBtn');
 let explicitTheme = false;
@@ -8,7 +7,6 @@ let mapLayer;
 const mapTileURL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 function applyTheme(theme) {
   root.dataset.theme = theme;
-  themeButton.textContent = theme === 'dark' ? 'Light' : 'Dark';
   themeButton.setAttribute('aria-label', `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`);
 }
 applyTheme(root.dataset.theme || 'light');
@@ -35,46 +33,28 @@ document.addEventListener('keydown', event => {
   }
 });
 
-// Reveal only on entry: the document remains readable if scripts or observers are unavailable.
-const entranceAnimations = new Set();
-function arrive(element, delay = 0) {
-  if (reducedMotion.matches || !element.animate) return;
-  const animation = element.animate(
-    [{ opacity: 0, transform: 'translateY(20px)' }, { opacity: 1, transform: 'translateY(0)' }],
-    { duration: 700, delay, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' },
-  );
-  entranceAnimations.add(animation);
-  animation.finished.then(() => entranceAnimations.delete(animation)).catch(() => entranceAnimations.delete(animation));
+// Keep the current section marked in the navigation, including on short screens.
+const sections = [...document.querySelectorAll('main > header, main > section')];
+const navigationLinks = [...document.querySelectorAll('nav a[href^="#"]')];
+let activeId;
+function markSection() {
+  const threshold = document.querySelector('nav').offsetHeight + 50;
+  const current = sections.findLast(section => section.getBoundingClientRect().top <= threshold);
+  if (!current || current.id === activeId) return;
+  activeId = current.id;
+  navigationLinks.forEach(link => {
+    if (link.hash === '#' + activeId) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  });
 }
-if ('IntersectionObserver' in window) {
-  const reveal = new IntersectionObserver(entries => {
-    entries.forEach(entry => {
-      if (!entry.isIntersecting) return;
-      arrive(entry.target);
-      reveal.unobserve(entry.target);
-    });
-  }, { threshold: 0.08 });
-  document.querySelectorAll('section > h2, .research-grid, .news > li, .pub, .entry, .lab-copy, .honors > li, .skills > div, .footer-main').forEach(el => reveal.observe(el));
-  const navigationLinks = [...document.querySelectorAll('nav a[href^="#"]')];
-  const activeSection = new IntersectionObserver(entries => {
-    entries.forEach(entry => {
-      if (!entry.isIntersecting) return;
-      navigationLinks.forEach(link => {
-        if (link.hash === `#${entry.target.id}`) link.setAttribute('aria-current', 'location');
-        else link.removeAttribute('aria-current');
-      });
-    });
-  }, { rootMargin: '-10% 0px -70% 0px', threshold: 0 });
-  document.querySelectorAll('main section, main > header').forEach(el => activeSection.observe(el));
-}
-reducedMotion.addEventListener('change', () => {
-  if (reducedMotion.matches) entranceAnimations.forEach(animation => animation.cancel());
-});
+window.addEventListener('scroll', markSection, { passive: true });
+window.addEventListener('resize', markSection);
+markSection();
 
 // Publication controls use pressed-button semantics, keeping native details and citations intact.
 const publicationSection = document.getElementById('publications');
 const filterButtons = [...publicationSection.querySelectorAll('.ptab')];
-filterButtons.forEach(button => button.addEventListener('click', () => {
+function filterPublications(button) {
   const filter = button.dataset.f;
   filterButtons.forEach(other => {
     other.classList.toggle('active', other === button);
@@ -83,11 +63,27 @@ filterButtons.forEach(button => button.addEventListener('click', () => {
   let visible = 0;
   publicationSection.querySelectorAll('[data-pg]').forEach(element => {
     const show = filter === 'all' || element.dataset.pg === filter;
-    element.hidden = !show;
-    if (show && element.matches('article')) arrive(element, Math.min(visible++, 4) * 45);
+    element.hidden = !show || (filter !== 'all' && element.classList.contains('pub-sub'));
+    if (show && element.matches('article')) visible++;
   });
   document.getElementById('publication-count').textContent = `${visible} publications shown.`;
-}));
+}
+filterButtons.forEach(button => button.addEventListener('click', () => filterPublications(button)));
+
+// Reveal filtered-out articles before the browser follows a project anchor.
+const allPapers = publicationSection.querySelector('[data-f="all"]');
+document.querySelectorAll('.project a').forEach(link => {
+  link.addEventListener('click', () => {
+    if (document.getElementById(link.hash.slice(1))?.hidden) filterPublications(allPapers);
+  });
+});
+window.addEventListener('hashchange', () => {
+  const target = document.getElementById(location.hash.slice(1));
+  if (target?.hidden && target.matches('.pub')) {
+    filterPublications(allPapers);
+    target.scrollIntoView();
+  }
+});
 
 const feedback = document.getElementById('feedback');
 let feedbackTimeout;
@@ -101,7 +97,7 @@ async function copyText(text, button) {
   try {
     if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
     await navigator.clipboard.writeText(text);
-    const label = button.textContent;
+    const label = button.dataset.label ??= button.textContent;
     button.textContent = 'Copied';
     announce('Copied to clipboard.');
     setTimeout(() => { button.textContent = label; }, 1800);
@@ -182,3 +178,10 @@ if ('IntersectionObserver' in window) {
   }, { threshold: 0.01 });
   observer.observe(document.getElementById('confmap'));
 } else loadMap();
+
+const explode = document.querySelector('#explode');
+explode.addEventListener('click', () => {
+  const open = explode.getAttribute('aria-pressed') !== 'true';
+  explode.setAttribute('aria-pressed', String(open));
+  explode.closest('figure').classList.toggle('exploded', open);
+});
